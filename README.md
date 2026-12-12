@@ -27,16 +27,15 @@ one call to the next:
 
 ```go
 _x0 := []int{1, 2, 3}
-_x1 := lo.Filter(_x0, func(v int) bool { return v%2 == 1 })
-odds := slices.Collect(slices.Values(_x1))
+_x1 := lo.Filter(_x0, func(v int, _ int) bool { return v%2 == 1 })
+odds := _x1
 ```
 
 shows as
 
 ```
 []int{1, 2, 3}
-|> lo.Filter((v) => v%2 == 1)
-|> slices.Collect(...)
+|> lo.Filter((v, _) => v%2 == 1)
 |> odds
 ```
 

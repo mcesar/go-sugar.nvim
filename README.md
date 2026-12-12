@@ -120,3 +120,7 @@ in `stdpath("data") .. "/site"`, where nvim-treesitter installs it:
 ```sh
 nvim --headless --clean -u NONE -l tests/run.lua
 ```
+
+## License
+
+[MIT](LICENSE)

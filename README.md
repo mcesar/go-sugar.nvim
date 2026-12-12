@@ -28,7 +28,8 @@ one call to the next:
 ```go
 _x0 := []int{1, 2, 3}
 _x1 := lo.Filter(_x0, func(v int, _ int) bool { return v%2 == 1 })
-odds := _x1
+_x2 := lo.Map(_x1, func(v int, _ int) int { return v * v })
+oddSquares := _x2
 ```
 
 shows as
@@ -36,7 +37,8 @@ shows as
 ```
 []int{1, 2, 3}
 |> lo.Filter((v, _) => v%2 == 1)
-|> odds
+|> lo.Map((v, _) => v * v)
+|> oddSquares
 ```
 
 The original lines are hidden with `conceal_lines` and the pipeline is drawn
@@ -120,6 +122,12 @@ in `stdpath("data") .. "/site"`, where nvim-treesitter installs it:
 ```sh
 nvim --headless --clean -u NONE -l tests/run.lua
 ```
+
+## Related
+
+- [Go Arrow Functions](https://plugins.jetbrains.com/plugin/27297-go-arrow-functions)
+  shows Go func literals as arrow functions in JetBrains IDEs. go-sugar.nvim
+  brings a similar view to Neovim and adds the pipeline view.
 
 ## License
 

@@ -1,0 +1,123 @@
+# go-sugar.nvim
+
+Display-only syntax sugar for Go in Neovim. The buffer text never changes:
+the plugin draws a shorter view on top of the code with extmarks.
+
+## Features
+
+### Short lambdas
+
+A one-line func literal whose body is a single `return` shows as an arrow
+function:
+
+```go
+add := func(x, y int) int { return x + y }
+```
+
+shows as
+
+```
+add := (x, y) => x + y
+```
+
+### Pipelines
+
+A run of consecutive statements that pass temporaries (`_x0`, `_x1`, ...) from
+one call to the next:
+
+```go
+_x0 := []int{1, 2, 3}
+_x1 := lo.Filter(_x0, func(v int) bool { return v%2 == 1 })
+odds := slices.Collect(slices.Values(_x1))
+```
+
+shows as
+
+```
+[]int{1, 2, 3}
+|> lo.Filter((v) => v%2 == 1)
+|> slices.Collect(...)
+|> odds
+```
+
+The original lines are hidden with `conceal_lines` and the pipeline is drawn
+with `virt_lines`, at the same indentation.
+
+A chain qualifies only when all of these are true:
+
+- Each statement is `name := expr`, alone on one line, with no comment.
+- The statements are on consecutive lines in the same block.
+- Each temporary (the prefix followed by digits) is used exactly once after its
+  declaration, as the first argument of the next call. When the temporary is
+  nested inside that first argument, the argument shows as `...`.
+- The chain ends with a normal name: `odds := f(_x1)`, or `odds := _x1`.
+
+Anything else, such as a temporary used twice, a temporary reused in a nested
+block, or a method call on a temporary, stays as plain code.
+
+### Cursor
+
+The line under the cursor always shows the real code. When the cursor is on
+any line of a pipeline, the whole pipeline shows the real code.
+
+## Requirements
+
+- Neovim 0.11 or later (for `conceal_lines`). Tested with 0.13.
+- The tree-sitter `go` parser.
+
+## Installation
+
+With [lazy.nvim](https://github.com/folke/lazy.nvim):
+
+```lua
+{
+  "mcesar/go-sugar.nvim",
+  ft = "go",
+  opts = {},
+  keys = {
+    {
+      "<leader>uL",
+      function()
+        require("go-sugar").toggle()
+      end,
+      ft = "go",
+      desc = "Toggle Go Sugar Display",
+    },
+  },
+}
+```
+
+## Configuration
+
+Defaults:
+
+```lua
+require("go-sugar").setup({
+  arrow = "=>",       -- arrow in short lambdas
+  hl = "Special",     -- highlight of short lambdas
+  pipeline = {
+    prefix = "_x",    -- temporaries are this prefix followed by digits
+    op = "|>",        -- pipe operator
+    op_hl = "Special",
+    text_hl = "Normal",
+  },
+})
+```
+
+The plugin sets `conceallevel` to 2 in windows that show a Go buffer, if it is
+lower.
+
+## API
+
+- `require("go-sugar").toggle()`: turns both features on or off in all
+  attached buffers. Returns the new state.
+- `require("go-sugar").render(buf)`: draws a buffer again.
+
+## Tests
+
+The tests run headless and read the drawn screen. They need the `go` parser
+in `stdpath("data") .. "/site"`, where nvim-treesitter installs it:
+
+```sh
+nvim --headless --clean -u NONE -l tests/run.lua
+```

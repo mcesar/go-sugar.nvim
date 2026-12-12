@@ -1,0 +1,267 @@
+-- Headless tests. Run from anywhere:
+--   nvim --headless --clean -u NONE -l ~/.config/nvim/local/go-sugar.nvim/tests/run.lua
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+vim.opt.rtp:prepend(root)
+vim.opt.rtp:append(vim.fn.stdpath("data") .. "/site") -- tree-sitter go parser
+vim.o.columns, vim.o.lines = 100, 40
+vim.o.swapfile = false
+
+local sugar = require("go-sugar")
+sugar.setup({})
+
+local T = "        " -- one tab at tabstop 8
+local failures, passed = {}, 0
+
+local function screen()
+  vim.cmd("redraw!")
+  local rows = {}
+  for r = 1, vim.o.lines - 2 do
+    local cells = {}
+    for c = 1, vim.o.columns do
+      cells[#cells + 1] = vim.fn.screenstring(r, c)
+    end
+    local line = table.concat(cells):gsub("%s+$", "")
+    if line == "~" then
+      break
+    end
+    rows[#rows + 1] = line
+  end
+  return rows
+end
+
+local function open(lines, cursor_row)
+  vim.cmd("enew!")
+  local buf = vim.api.nvim_get_current_buf()
+  vim.bo[buf].bufhidden = "wipe"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].filetype = "go"
+  vim.api.nvim_win_set_cursor(0, { cursor_row or 1, 0 })
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+  return buf
+end
+
+local function move(row)
+  vim.api.nvim_win_set_cursor(0, { row, 0 })
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+end
+
+local function eq(expected, actual, what)
+  if not vim.deep_equal(expected, actual) then
+    error(("%s\nexpected: %s\nactual:   %s"):format(what or "mismatch", vim.inspect(expected), vim.inspect(actual)), 2)
+  end
+end
+
+local function test(name, fn)
+  vim.v.errmsg = ""
+  local ok, err = xpcall(fn, debug.traceback)
+  if ok and vim.v.errmsg ~= "" then
+    ok, err = false, "v:errmsg: " .. vim.v.errmsg
+  end
+  if ok then
+    passed = passed + 1
+    print("ok   " .. name)
+  else
+    failures[#failures + 1] = name
+    print("FAIL " .. name .. "\n" .. err)
+  end
+end
+
+local function go(body)
+  local lines = { "package main", "", "func main() {" }
+  vim.list_extend(lines, body)
+  lines[#lines + 1] = "}"
+  return lines
+end
+
+local example = go({
+  "\t_x0 := []int{1, 2, 3}",
+  "\t_x1 := lo.Filter(_x0, pred)",
+  "\todds := slices.Collect(slices.Values(_x1))",
+  "\tfmt.Println(odds)",
+})
+
+test("lambda: short form, cursor line skipped", function()
+  open(go({
+    "\tadd := func(x, y int) int { return x + y }",
+    "\tmul := func(x, y int) int { return x * y }",
+  }), 5)
+  eq({
+    "package main", "", "func main() {",
+    T .. "add := (x, y) => x + y",
+    T .. "mul := func(x, y int) int { return x * y }",
+    "}",
+  }, screen())
+end)
+
+test("pipeline: the example", function()
+  open(example, 1)
+  eq({
+    "package main", "", "func main() {",
+    T .. "[]int{1, 2, 3}",
+    T .. "|> lo.Filter(pred)",
+    T .. "|> slices.Collect(...)",
+    T .. "|> odds",
+    T .. "fmt.Println(odds)",
+    "}",
+  }, screen())
+end)
+
+test("pipeline: chain can end by naming the last temp", function()
+  open({
+    "package main",
+    "func main() {",
+    "  even := func(x int) bool { return x % 2 == 0 }",
+    "  _x0 := []int {1,2,3}",
+    "  _x1 := lo.Filter(_x0, even)",
+    "  evens := _x1",
+    "}",
+  }, 1)
+  eq({
+    "package main", "func main() {",
+    "  even := (x) => x % 2 == 0",
+    "  []int {1,2,3}",
+    "  |> lo.Filter(even)",
+    "  |> evens",
+    "}",
+  }, screen())
+end)
+
+test("pipeline: lambdas inside steps use the short form", function()
+  open(go({
+    "\t_x0 := []int{1, 2, 3}",
+    "\t_x1 := lo.Filter(_x0, func(v int) bool { return v%2 == 1 })",
+    "\tout := lo.Map(_x1, func(v int, _ int) string { return fmt.Sprint(v) })",
+    "\tuse(out)",
+  }), 1)
+  eq({
+    "package main", "", "func main() {",
+    T .. "[]int{1, 2, 3}",
+    T .. "|> lo.Filter((v) => v%2 == 1)",
+    T .. "|> lo.Map((v, _) => fmt.Sprint(v))",
+    T .. "|> out",
+    T .. "use(out)",
+    "}",
+  }, screen())
+end)
+
+test("pipeline: cursor in chain shows the original code, leaving restores", function()
+  open(example, 5)
+  eq(vim.tbl_map(function(l)
+    return (l:gsub("\t", T))
+  end, example), screen(), "cursor on _x1 line")
+  move(7) -- fmt.Println line, outside the chain
+  eq(T .. "|> odds", screen()[7], "after leaving the chain")
+  move(4) -- first line of the chain
+  eq(T .. "_x0 := []int{1, 2, 3}", screen()[4], "cursor on the head line")
+end)
+
+test("pipeline: chain broken by another use stays as code", function()
+  local lines = go({
+    "\t_x0 := []int{1, 2, 3}",
+    "\t_x1 := lo.Filter(_x0, pred)",
+    "\todds := slices.Collect(slices.Values(_x1))",
+    "\tfmt.Println(len(_x0), odds)",
+  })
+  open(lines, 1)
+  local rows = screen()
+  eq(#lines, #rows, "no hidden or added lines")
+  eq(T .. "_x0 := []int{1, 2, 3}", rows[4])
+  eq(0, #vim.tbl_filter(function(r) return r:find("|>", 1, true) ~= nil end, rows), "no pipeline lines")
+end)
+
+test("pipeline: ambiguous shapes are skipped", function()
+  local cases = {
+    { "\t_x0 := a()", "\t_x1 := f(_x0)", "\tuse(_x1)" }, -- no normal name at the end
+    { "\t_x0 := a()", "\tout := f(b, _x0)", "\tuse(out)" }, -- not the first argument
+    { "\t_x0 := a()", "\tout := _x0.Map(f)", "\tuse(out)" }, -- method receiver
+    { "\t_x0 := a()", "\tout, err := f(_x0)", "\tuse(out, err)" }, -- two names
+    { "\t_x0 := a()", "\tout := f(_x0) // note", "\tuse(out)" }, -- comment on the line
+    { "\t_x0 := a()", "", "\tout := f(_x0)", "\tuse(out)" }, -- not consecutive
+    { "\t_x0 := a()", "\tout := f(_x0, func() int {", "\t\treturn 1", "\t})", "\tuse(out)" }, -- multi-line
+    { "\t_x0 := a()", "\tout := f(_x0, func() int { return len(_x0) })", "\tuse(out)" }, -- used twice
+    { "\t_xa := a()", "\tout := f(_xa)", "\tuse(out)" }, -- not prefix + digits
+  }
+  for i, body in ipairs(cases) do
+    local lines = go(body)
+    open(lines, 1)
+    local rows = screen()
+    eq(#lines, #rows, "case " .. i .. ": line count")
+    eq(0, #vim.tbl_filter(function(r) return r:find("|>", 1, true) ~= nil end, rows), "case " .. i .. ": no pipeline")
+  end
+end)
+
+test("pipeline: back-to-back chains, nested block, custom prefix", function()
+  open(go({
+    "\t_x0 := a()",
+    "\tfirst := f(_x0)",
+    "\t_x1 := b()",
+    "\tsecond := g(_x1, 2)",
+    "\tif ok {",
+    "\t\t_x2 := c()",
+    "\t\tthird := h(_x2)",
+    "\t}",
+  }), 1)
+  eq({
+    "package main", "", "func main() {",
+    T .. "a()", T .. "|> f()", T .. "|> first",
+    T .. "b()", T .. "|> g(2)", T .. "|> second",
+    T .. "if ok {",
+    T .. T .. "c()", T .. T .. "|> h()", T .. T .. "|> third",
+    T .. "}",
+    "}",
+  }, screen())
+
+  -- a nested block that reuses the name hides the outer chain
+  open(go({ "\t_x0 := a()", "\tfirst := f(_x0)", "\tif ok {", "\t\t_x0 := c()", "\t\tthird := h(_x0)", "\t}" }), 1)
+  eq({
+    "package main", "", "func main() {",
+    T .. "_x0 := a()", T .. "first := f(_x0)",
+    T .. "if ok {", T .. T .. "c()", T .. T .. "|> h()", T .. T .. "|> third", T .. "}",
+    "}",
+  }, screen(), "shadowed temp")
+
+  sugar.setup({ pipeline = { prefix = "tmp_" } })
+  open(go({ "\ttmp_1 := a()", "\tout := f(tmp_1)", "\t_x0 := b()", "\tother := g(_x0)" }), 1)
+  local rows = screen()
+  sugar.setup({ pipeline = { prefix = "_x" } })
+  eq({
+    "package main", "", "func main() {",
+    T .. "a()", T .. "|> f()", T .. "|> out",
+    T .. "_x0 := b()", T .. "other := g(_x0)",
+    "}",
+  }, rows)
+end)
+
+test("toggle hides and restores both features", function()
+  local lines = go({
+    "\tadd := func(x, y int) int { return x + y }",
+    "\t_x0 := []int{1, 2, 3}",
+    "\todds := lo.Filter(_x0, pred)",
+  })
+  open(lines, 1)
+  local on = screen()
+  eq(T .. "add := (x, y) => x + y", on[4])
+  eq(T .. "|> odds", on[7])
+  eq(false, sugar.toggle())
+  eq(vim.tbl_map(function(l)
+    return (l:gsub("\t", T))
+  end, lines), screen(), "toggled off")
+  eq(true, sugar.toggle())
+  eq(on, screen(), "toggled on")
+end)
+
+test("edits re-render without errors", function()
+  local buf = open(example, 1)
+  vim.api.nvim_buf_set_lines(buf, 4, 5, false, { "\t_x1 := lo.Filter(_x0, pred, _x0)" })
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+  eq(#example, #screen(), "broken chain shows as code")
+  vim.api.nvim_buf_set_lines(buf, 4, 5, false, { "\t_x1 := lo.Filter(_x0, pred)" })
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+  eq(T .. "|> odds", screen()[7])
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "package main", "func (" }) -- broken syntax
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
+  screen()
+end)
+
+print(("\n%d passed, %d failed"):format(passed, #failures))
+vim.cmd(#failures == 0 and "qa!" or "cquit 1")

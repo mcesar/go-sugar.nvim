@@ -3,6 +3,8 @@
 Display-only syntax sugar for Go in Neovim. The buffer text never changes:
 the plugin draws a shorter view on top of the code with extmarks.
 
+![go-sugar.nvim demo](assets/go-sugar.gif)
+
 ## Features
 
 ### Short lambdas

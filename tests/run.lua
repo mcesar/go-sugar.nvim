@@ -263,5 +263,65 @@ test("edits re-render without errors", function()
   screen()
 end)
 
+test("operators and Visual mode show the original code", function()
+  -- Keys are only read by a running nvim, so this test drives a child one.
+  local ch = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", "--clean", "-u", "NONE" }, { rpc = true })
+  local function lua(code, ...)
+    return vim.rpcrequest(ch, "nvim_exec_lua", code, { ... })
+  end
+  local function keys(k)
+    vim.rpcrequest(ch, "nvim_input", k)
+    vim.wait(20)
+  end
+  local function rows()
+    return lua([[
+      local out = {}
+      for r = 4, 7 do
+        local cells = {}
+        for c = 1, 40 do
+          cells[#cells + 1] = vim.fn.screenstring(r, c)
+        end
+        out[#out + 1] = (table.concat(cells):gsub("%s+$", ""))
+      end
+      return out
+    ]])
+  end
+  lua([[
+    local root, site, lines = ...
+    vim.opt.rtp:prepend(root)
+    vim.opt.rtp:append(site)
+    vim.o.columns, vim.o.lines = 60, 14
+    require("go-sugar").setup({})
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    vim.bo.filetype = "go"
+    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+    vim.cmd("redraw")
+  ]], root, vim.fn.stdpath("data") .. "/site", go({
+    "\tprintln(3)",
+    "\t_x0 := []int{1, 2, 3}",
+    "\t_x1 := lo.Filter(_x0, pred)",
+    "\todds := _x1",
+  }))
+  local sugared = { T .. "println(3)", T .. "[]int{1, 2, 3}", T .. "|> lo.Filter(pred)", T .. "|> odds" }
+  local code = { T .. "println(3)", T .. "_x0 := []int{1, 2, 3}", T .. "_x1 := lo.Filter(_x0, pred)", T .. "odds := _x1" }
+  local ok, err = pcall(function()
+    eq(sugared, rows(), "normal mode")
+    keys("d")
+    eq("no", vim.rpcrequest(ch, "nvim_get_mode").mode, "operator pending")
+    eq(code, rows(), "operator pending")
+    keys("<Esc>")
+    eq(sugared, rows(), "after the operator")
+    keys("V")
+    eq(code, rows(), "Visual mode")
+    keys("<Esc>")
+    eq(sugared, rows(), "after Visual mode")
+    eq("", lua("return vim.v.errmsg"), "child errors")
+  end)
+  vim.fn.jobstop(ch)
+  if not ok then
+    error(err, 0)
+  end
+end)
+
 print(("\n%d passed, %d failed"):format(passed, #failures))
 vim.cmd(#failures == 0 and "qa!" or "cquit 1")

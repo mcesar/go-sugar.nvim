@@ -12,6 +12,13 @@ local config = {
 local enabled = true
 local attached = {} ---@type table<integer, integer> buf -> last rendered cursor row
 
+-- Operators and Visual mode act on real lines, hidden ones included, so the
+-- sugar is dropped while one is in use.
+local function suspended()
+  local mode = vim.api.nvim_get_mode().mode
+  return mode:match("^no") ~= nil or mode:match("^[vV\22]") ~= nil
+end
+
 local function cursor_row(buf)
   if vim.api.nvim_get_current_buf() == buf then
     return vim.api.nvim_win_get_cursor(0)[1] - 1
@@ -24,7 +31,7 @@ function M.render(buf)
     return
   end
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  if not enabled then
+  if not enabled or suspended() then
     return
   end
 
@@ -64,6 +71,17 @@ function M.attach(buf)
     buffer = buf,
     callback = function()
       if cursor_row(buf) ~= attached[buf] then
+        M.render(buf)
+      end
+    end,
+  })
+  local was_suspended = false
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      if suspended() ~= was_suspended then
+        was_suspended = not was_suspended
         M.render(buf)
       end
     end,

@@ -63,6 +63,11 @@ block, or a method call on a temporary, stays as plain code.
 The line under the cursor always shows the real code. When the cursor is on
 any line of a pipeline, the whole pipeline shows the real code.
 
+Operators and Visual mode act on real lines, hidden ones included. So while an
+operator waits for its motion (after `d`, `y`, `c`, ...) and while Visual mode
+is on, the whole buffer shows the real code. You always see the lines that
+`dj` or `Vj` will reach.
+
 ## Requirements
 
 - Neovim 0.11 or later (for `conceal_lines`). Tested with 0.13.

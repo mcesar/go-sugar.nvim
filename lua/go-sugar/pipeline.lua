@@ -1,5 +1,6 @@
 -- Chains of `_x<N> := ...` temporaries, shown as a `|>` pipeline in virtual lines.
 local lambda = require("go-sugar.lambda")
+local view = require("go-sugar.view")
 
 local M = {}
 
@@ -185,19 +186,9 @@ function M.find(root, buf, config)
   return chains
 end
 
-local function indent_of(buf, row)
-  local ws = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]:match("^%s*")
-  local ts = vim.bo[buf].tabstop
-  local width = 0
-  for c in ws:gmatch(".") do
-    width = c == "\t" and (math.floor(width / ts) + 1) * ts or width + 1
-  end
-  return string.rep(" ", width)
-end
-
 local function virt_lines(chain, buf, config)
   local p = config.pipeline
-  local indent = indent_of(buf, chain.sr)
+  local indent = view.indent_of(buf, chain.sr)
   local lines = { { { indent }, { chain.steps[1], p.text_hl } } }
   for i = 2, #chain.steps do
     lines[#lines + 1] = { { indent }, { p.op .. " ", p.op_hl }, { chain.steps[i], p.text_hl } }
@@ -206,47 +197,13 @@ local function virt_lines(chain, buf, config)
   return lines
 end
 
-function M.render(buf, ns, root, config, skip_row)
-  local chains = vim.tbl_filter(function(c)
-    return not (skip_row and skip_row >= c.sr and skip_row <= c.er)
-  end, M.find(root, buf, config))
-
-  local hidden = {}
-  for _, c in ipairs(chains) do
-    for row = c.sr, c.er do
-      hidden[row] = true
-    end
+---@return go_sugar.View[]
+function M.views(buf, root, config)
+  local views = {}
+  for _, c in ipairs(M.find(root, buf, config)) do
+    views[#views + 1] = { sr = c.sr, er = c.er, lines = virt_lines(c, buf, config) }
   end
-
-  -- virt_lines on a concealed row are not drawn, so each view goes on the nearest
-  -- visible row: above the next one, else below the previous one.
-  local line_count = vim.api.nvim_buf_line_count(buf)
-  local anchors, order = {}, {}
-  for _, c in ipairs(chains) do
-    local row, above = c.er + 1, true
-    while row < line_count and hidden[row] do
-      row = row + 1
-    end
-    if row >= line_count then
-      row, above = c.sr - 1, false
-      while row >= 0 and hidden[row] do
-        row = row - 1
-      end
-    end
-    if row >= 0 then
-      local key = row .. (above and "a" or "b")
-      if not anchors[key] then
-        anchors[key] = { row = row, above = above, lines = {} }
-        order[#order + 1] = key
-      end
-      vim.list_extend(anchors[key].lines, virt_lines(c, buf, config))
-      vim.api.nvim_buf_set_extmark(buf, ns, c.sr, 0, { end_row = c.er, conceal_lines = "" })
-    end
-  end
-  for _, key in ipairs(order) do
-    local a = anchors[key]
-    vim.api.nvim_buf_set_extmark(buf, ns, a.row, 0, { virt_lines = a.lines, virt_lines_above = a.above })
-  end
+  return views
 end
 
 return M

@@ -58,10 +58,50 @@ A chain qualifies only when all of these are true:
 Anything else, such as a temporary used twice, a temporary reused in a nested
 block, or a method call on a temporary, stays as plain code.
 
+### Tables
+
+The cases of a table-driven test show as a table, with the field names as a
+header:
+
+```go
+tests := []struct {
+	name string
+	in   []int
+	want []int
+}{
+	{name: "empty", in: nil, want: nil},
+	{"odds", []int{1, 2, 3}, []int{1, 3}},
+	{name: "evens", in: []int{2, 4}},
+}
+```
+
+shows as
+
+```
+tests := table {
+	name     in              want
+	"empty"  nil             nil
+	"odds"   []int{1, 2, 3}  []int{1, 3}
+	"evens"  []int{2, 4}
+}
+```
+
+A table qualifies only when all of these are true:
+
+- It is `name := []struct{...}{...}`, with the struct type written in place.
+- The struct has no embedded fields.
+- Each case is on its own line, right after the one before, with no blank
+  line between them.
+- Each case is keyed (`name: "a"`) or positional (`"a"`), with known keys. A
+  key that is not set shows as an empty cell.
+- There are no comments in the statement, and nothing else on its first or
+  last line.
+- The table fits in the window.
+
 ### Cursor
 
 The line under the cursor always shows the real code. When the cursor is on
-any line of a pipeline, the whole pipeline shows the real code.
+any line of a pipeline or a table, all of it shows the real code.
 
 Operators and Visual mode act on real lines, hidden ones included. So while an
 operator waits for its motion (after `d`, `y`, `c`, ...) and while Visual mode
@@ -109,6 +149,11 @@ require("go-sugar").setup({
     op_hl = "Special",
     text_hl = "Normal",
   },
+  tables = {
+    keyword = "table", -- word shown in place of the struct type
+    header_hl = "Special",
+    text_hl = "Normal",
+  },
 })
 ```
 
@@ -117,7 +162,7 @@ lower.
 
 ## API
 
-- `require("go-sugar").toggle()`: turns both features on or off in all
+- `require("go-sugar").toggle()`: turns all features on or off in all
   attached buffers. Returns the new state.
 - `require("go-sugar").render(buf)`: draws a buffer again.
 

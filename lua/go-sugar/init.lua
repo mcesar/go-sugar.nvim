@@ -1,5 +1,7 @@
 local lambda = require("go-sugar.lambda")
 local pipeline = require("go-sugar.pipeline")
+local tables = require("go-sugar.tables")
+local view = require("go-sugar.view")
 
 local M = {}
 
@@ -8,6 +10,7 @@ local config = {
   arrow = "=>",
   hl = "Special",
   pipeline = { prefix = "_x", op = "|>", op_hl = "Special", text_hl = "Normal" },
+  tables = { keyword = "table", header_hl = "Special", text_hl = "Normal" },
 }
 local enabled = true
 local attached = {} ---@type table<integer, integer> buf -> last rendered cursor row
@@ -46,7 +49,9 @@ function M.render(buf)
 
   local skip_row = cursor_row(buf)
   lambda.render(buf, ns, tree:root(), config, skip_row)
-  pipeline.render(buf, ns, tree:root(), config, skip_row)
+  local views = pipeline.views(buf, tree:root(), config)
+  vim.list_extend(views, tables.views(buf, tree:root(), config))
+  view.place(buf, ns, views, skip_row)
 
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     if vim.wo[win].conceallevel < 2 then

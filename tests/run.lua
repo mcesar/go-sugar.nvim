@@ -263,6 +263,127 @@ test("edits re-render without errors", function()
   screen()
 end)
 
+local cases = go({
+  "\ttests := []struct {",
+  "\t\tname string",
+  "\t\tin, want []int",
+  "\t}{",
+  '\t\t{name: "empty", in: nil, want: nil},',
+  '\t\t{"odds", []int{1, 2, 3}, []int{1, 3}},',
+  '\t\t{name: "filter", in: []int{4, 5}, want: lo.Filter(x, func(v int, _ int) bool { return v > 4 })},',
+  '\t\t{name: "ação", want: []int{}},',
+  "\t}",
+  "\t_ = tests",
+})
+local cases_view = {
+  "package main",
+  "",
+  "func main() {",
+  T .. "tests := table {",
+  T .. T .. "name      in              want",
+  T .. T .. '"empty"   nil             nil',
+  T .. T .. '"odds"    []int{1, 2, 3}  []int{1, 3}',
+  T .. T .. '"filter"  []int{4, 5}     lo.Filter(x, (v, _) => v > 4)',
+  T .. T .. '"ação"                    []int{}',
+  T .. "}",
+  T .. "_ = tests",
+  "}",
+}
+
+-- The long case wraps when shown as code, so check for the struct type instead of counting lines.
+local function shows_code(what)
+  if not vim.tbl_contains(screen(), T .. "tests := []struct {") then
+    error(what .. ": expected the original code", 2)
+  end
+end
+
+test("tables: cases show as an aligned table", function()
+  open(cases, 1)
+  eq(cases_view, screen())
+  sugar.toggle()
+  shows_code("toggled off")
+  sugar.toggle()
+  eq(cases_view, screen(), "toggled on")
+end)
+
+test("tables: cursor in the table shows the original code", function()
+  open(cases, 9)
+  shows_code("cursor on a case")
+  move(5)
+  shows_code("cursor on the struct type")
+  move(1)
+  eq(cases_view, screen(), "cursor left")
+  move(13)
+  eq(cases_view, screen(), "cursor below")
+end)
+
+test("tables: ambiguous shapes are skipped", function()
+  local function table_of(header, body)
+    local lines = { "\ttests := []struct {" }
+    vim.list_extend(lines, header or { "\t\tname string", "\t\tn    int" })
+    lines[#lines + 1] = "\t}{"
+    vim.list_extend(lines, body or { '\t\t{"a", 1},', '\t\t{"b", 2},' })
+    vim.list_extend(lines, { "\t}", "\t_ = tests" })
+    return go(lines)
+  end
+  local shapes = {
+    ["comment in the type"] = table_of({ "\t\tname string // label", "\t\tn    int" }),
+    ["comment between cases"] = table_of(nil, { '\t\t{"a", 1},', "\t\t// next", '\t\t{"b", 2},' }),
+    ["embedded field"] = table_of({ "\t\tname string", "\t\ttesting.TB" }),
+    ["multi-line case"] = table_of(nil, { '\t\t{"a",', "\t\t\t1},", '\t\t{"b", 2},' }),
+    ["two cases on a line"] = table_of(nil, { '\t\t{"a", 1}, {"b", 2},' }),
+    ["blank line between cases"] = table_of(nil, { '\t\t{"a", 1},', "", '\t\t{"b", 2},' }),
+    ["unknown key"] = table_of(nil, { '\t\t{name: "a", m: 1},' }),
+    ["too few positional values"] = table_of(nil, { '\t\t{"a"},' }),
+    ["trailing comment"] = (function()
+      local l = table_of()
+      l[#l - 2] = "\t} // cases"
+      return l
+    end)(),
+    ["named case type"] = go({ "\ttests := []tc{", '\t\t{"a", 1},', "\t}", "\t_ = tests" }),
+    ["wider than the window"] = table_of(nil, { '\t\t{"' .. string.rep("a", 120) .. '", 1},' }),
+  }
+  open(table_of(), 1)
+  eq(T .. "tests := table {", screen()[4], "the base shape renders")
+  for name, lines in pairs(shapes) do
+    open(lines, 1)
+    for _, row in ipairs(screen()) do
+      if row:find(":= table", 1, true) then
+        error(name .. ": rendered as a table")
+      end
+    end
+  end
+end)
+
+test("tables: next to a pipeline, custom keyword", function()
+  sugar.setup({ tables = { keyword = "cases" } })
+  local lines = go({
+    "\t_x0 := []int{1, 2, 3}",
+    "\todds := _x0",
+    "\ttests := []struct {",
+    "\t\tn int",
+    "\t}{",
+    "\t\t{1},",
+    "\t}",
+    "\t_ = tests",
+  })
+  open(lines, 1)
+  eq({
+    "package main",
+    "",
+    "func main() {",
+    T .. "[]int{1, 2, 3}",
+    T .. "|> odds",
+    T .. "tests := cases {",
+    T .. T .. "n",
+    T .. T .. "1",
+    T .. "}",
+    T .. "_ = tests",
+    "}",
+  }, screen())
+  sugar.setup({ tables = { keyword = "table" } })
+end)
+
 test("operators and Visual mode show the original code", function()
   -- Keys are only read by a running nvim, so this test drives a child one.
   local ch = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", "--clean", "-u", "NONE" }, { rpc = true })

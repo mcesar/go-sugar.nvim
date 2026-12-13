@@ -384,6 +384,48 @@ test("tables: next to a pipeline, custom keyword", function()
   sugar.setup({ tables = { keyword = "table" } })
 end)
 
+test("views keep the syntax colors of the code", function()
+  local buf = open(go({
+    "\t_x0 := []int{1, 2, 3}",
+    '\t_x1 := lo.Filter(_x0, func(v string, _ int) bool { return v > "a" })',
+    "\todds := _x1",
+    '\tf := func(x int) string { return "b" }',
+    "\ttests := []struct {",
+    "\t\tname string",
+    "\t}{",
+    '\t\t{"c"},',
+    "\t}",
+  }), 1)
+  local groups = {} -- text -> highlight groups it is drawn with
+  local function add(chunks)
+    for _, c in ipairs(chunks) do
+      groups[c[1]] = groups[c[1]] or {}
+      groups[c[1]][c[2] or "none"] = true
+    end
+  end
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    for _, l in ipairs(m[4].virt_lines or {}) do
+      add(l)
+    end
+    add(m[4].virt_text or {})
+  end
+  local function has(text, group)
+    if not (groups[text] and groups[text][group]) then
+      error(("%s is not drawn with %s: %s"):format(text, group, vim.inspect(groups[text])), 2)
+    end
+  end
+  has('"a"', "@string.go") -- lambda inside a pipeline step
+  has('"b"', "@string.go") -- inline lambda
+  has('"c"', "@string.go") -- table cell
+  has("1", "@number.go") -- pipeline head
+  has("Filter", "@function.method.call.go")
+  has("v", "@variable.parameter.go")
+  has("=>", "Special")
+  has("|> ", "Special")
+  has("table", "@keyword.go")
+  has("name", "Special")
+end)
+
 test("operators and Visual mode show the original code", function()
   -- Keys are only read by a running nvim, so this test drives a child one.
   local ch = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", "--clean", "-u", "NONE" }, { rpc = true })

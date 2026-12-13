@@ -1,4 +1,6 @@
 -- One-line Go func literals with a single return, shown as `(x, y) => x + y`.
+local hl = require("go-sugar.hl")
+
 local M = {}
 
 local query ---@type vim.treesitter.Query?
@@ -31,21 +33,19 @@ function M.statements(node)
   return stmts
 end
 
-local function param_names(params, buf)
+local function param_names(params)
   local names = {}
   for decl in params:iter_children() do
     local t = decl:type()
     if t == "parameter_declaration" or t == "variadic_parameter_declaration" then
-      for _, name in ipairs(decl:field("name")) do
-        names[#names + 1] = vim.treesitter.get_node_text(name, buf)
-      end
+      vim.list_extend(names, decl:field("name"))
     end
   end
   return names
 end
 
----@return string? text the short form, or nil if the literal does not qualify
-local function short_form(node, buf, config)
+---@return table[]? chunks the short form, or nil if the literal does not qualify
+local function short_form(node, buf, config, fallback)
   local params = node:field("parameters")[1]
   local body = node:field("body")[1]
   if not (params and body) then
@@ -65,19 +65,32 @@ local function short_form(node, buf, config)
   if not expr then
     return nil
   end
-  local names = table.concat(param_names(params, buf), ", ")
-  return ("(%s) %s %s"):format(names, config.arrow, vim.treesitter.get_node_text(expr, buf))
+  local chunks = hl.plain("(", "@punctuation.bracket.go")
+  for i, name in ipairs(param_names(params)) do
+    if i > 1 then
+      vim.list_extend(chunks, hl.concat(hl.plain(",", "@punctuation.delimiter.go"), hl.plain(" ", fallback)))
+    end
+    vim.list_extend(chunks, hl.node(buf, name, fallback))
+  end
+  return hl.concat(
+    chunks,
+    hl.plain(")", "@punctuation.bracket.go"),
+    hl.plain(" ", fallback),
+    hl.plain(config.arrow, config.hl),
+    hl.plain(" ", fallback),
+    hl.node(buf, expr, fallback)
+  )
 end
 
 ---@class go_sugar.Lambda
 ---@field row integer
 ---@field sc integer
 ---@field ec integer
----@field text string
+---@field chunks table[]
 
 --- Outermost one-line literals under `root` that have a short form, in source order.
 ---@return go_sugar.Lambda[]
-function M.collect(root, buf, config, skip_row)
+function M.collect(root, buf, config, skip_row, fallback)
   local found = {}
   local rs, _, re = root:range()
   for _, node in get_query():iter_captures(root, buf, rs, re + 1) do
@@ -90,25 +103,25 @@ function M.collect(root, buf, config, skip_row)
           break
         end
       end
-      local text = not nested and short_form(node, buf, config)
-      if text then
-        found[#found + 1] = { row = sr, sc = sc, ec = ec, text = text }
+      local chunks = not nested and short_form(node, buf, config, fallback)
+      if chunks then
+        found[#found + 1] = { row = sr, sc = sc, ec = ec, chunks = chunks }
       end
     end
   end
   return found
 end
 
---- Source text of a one-line node, with its lambdas in short form.
-function M.sugar_text(node, buf, config)
-  local _, nsc = node:start()
-  local text = vim.treesitter.get_node_text(node, buf)
-  local found = M.collect(node, buf, config)
-  for i = #found, 1, -1 do
-    local f = found[i]
-    text = text:sub(1, f.sc - nsc) .. f.text .. text:sub(f.ec - nsc + 1)
+--- A one-line node in its syntax colors, with its lambdas in short form.
+function M.sugar_chunks(node, buf, config, fallback)
+  local row, col, _, ec = node:range()
+  local chunks = {}
+  for _, f in ipairs(M.collect(node, buf, config, nil, fallback)) do
+    vim.list_extend(chunks, hl.range(buf, row, col, f.sc, fallback))
+    vim.list_extend(chunks, f.chunks)
+    col = f.ec
   end
-  return text
+  return hl.concat(chunks, hl.range(buf, row, col, ec, fallback))
 end
 
 function M.render(buf, ns, root, config, skip_row)
@@ -117,7 +130,7 @@ function M.render(buf, ns, root, config, skip_row)
       end_row = f.row,
       end_col = f.ec,
       conceal = "",
-      virt_text = { { f.text, config.hl } },
+      virt_text = f.chunks,
       virt_text_pos = "inline",
     })
   end

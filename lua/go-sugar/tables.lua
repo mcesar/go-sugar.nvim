@@ -1,6 +1,7 @@
 -- Table-driven test cases (`name := []struct{...}{...}`), shown as an aligned table.
 local lambda = require("go-sugar.lambda")
 local view = require("go-sugar.view")
+local hl = require("go-sugar.hl")
 
 local M = {}
 
@@ -95,13 +96,13 @@ local function case_cells(elem, fields, index, buf, config)
     if val:type() == "literal_element" then
       val = code_children(val)[1] or val
     end
-    cells[index[key]] = lambda.sugar_text(val, buf, config)
+    cells[index[key]] = lambda.sugar_chunks(val, buf, config, config.tables.text_hl)
   end
   if not keyed and #items ~= #fields then
     return nil
   end
   for i = 1, #fields do
-    cells[i] = cells[i] or ""
+    cells[i] = cells[i] or {}
   end
   return cells
 end
@@ -164,35 +165,51 @@ local function try_table(decl, buf, config)
     return nil
   end
 
-  local widths = {}
+  local t = config.tables
+  local header = {}
   for c, f in ipairs(fields) do
-    widths[c] = vim.fn.strdisplaywidth(f)
+    header[c] = hl.plain(f, t.header_hl)
+  end
+  local widths = {}
+  for c in ipairs(fields) do
+    widths[c] = hl.width(header[c])
     for _, r in ipairs(rows) do
-      widths[c] = math.max(widths[c], vim.fn.strdisplaywidth(r[c]))
+      widths[c] = math.max(widths[c], hl.width(r[c]))
     end
   end
+  local indent, inner = view.indent_of(buf, sr), view.indent_of(buf, body_sr + 1)
+  local widest = 0
+  -- one virtual line: cells padded to their column width, empty cells at the end dropped
   local function format(cells)
-    local parts = {}
-    for c, cell in ipairs(cells) do
-      parts[c] = c == #cells and cell or cell .. string.rep(" ", widths[c] - vim.fn.strdisplaywidth(cell))
+    local last = #cells
+    while last > 0 and #cells[last] == 0 do
+      last = last - 1
     end
-    return (table.concat(parts, "  "):gsub("%s+$", ""))
+    local chunks = { { inner } }
+    for c = 1, last do
+      vim.list_extend(chunks, cells[c])
+      if c < last then
+        chunks[#chunks + 1] = { string.rep(" ", widths[c] - hl.width(cells[c]) + 2) }
+      end
+    end
+    widest = math.max(widest, hl.width(chunks))
+    return chunks
   end
 
-  local t = config.tables
-  local indent, inner = view.indent_of(buf, sr), view.indent_of(buf, body_sr + 1)
-  local header = format(fields)
   local lines = {
-    { { indent }, { text(name[1], buf) .. " := " .. t.keyword .. " {", t.text_hl } },
-    { { inner }, { header, t.header_hl } },
+    hl.concat(
+      { { indent } },
+      hl.node(buf, name[1], t.text_hl),
+      hl.plain(" := ", t.text_hl),
+      hl.plain(t.keyword, t.keyword_hl),
+      hl.plain(" {", t.text_hl)
+    ),
+    format(header),
   }
-  local widest = vim.fn.strdisplaywidth(inner .. header)
   for _, r in ipairs(rows) do
-    local s = format(r)
-    widest = math.max(widest, vim.fn.strdisplaywidth(inner .. s))
-    lines[#lines + 1] = { { inner }, { s, t.text_hl } }
+    lines[#lines + 1] = format(r)
   end
-  lines[#lines + 1] = { { view.indent_of(buf, er) }, { "}", t.text_hl } }
+  lines[#lines + 1] = hl.concat({ { view.indent_of(buf, er) } }, hl.plain("}", t.text_hl))
 
   local width = text_width(buf)
   if width and widest > width then

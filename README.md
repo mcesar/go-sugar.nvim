@@ -142,20 +142,24 @@ Defaults:
 ```lua
 require("go-sugar").setup({
   arrow = "=>",       -- arrow in short lambdas
-  hl = "Special",     -- highlight of short lambdas
+  hl = "Special",     -- highlight of the arrow
   pipeline = {
     prefix = "_x",    -- temporaries are this prefix followed by digits
     op = "|>",        -- pipe operator
     op_hl = "Special",
-    text_hl = "Normal",
+    text_hl = "Normal", -- text with no syntax group
   },
   tables = {
     keyword = "table", -- word shown in place of the struct type
+    keyword_hl = "@keyword.go",
     header_hl = "Special",
-    text_hl = "Normal",
+    text_hl = "Normal", -- text with no syntax group
   },
 })
 ```
+
+Code in the views keeps its tree-sitter syntax colors. Only the parts the
+plugin adds (`=>`, `|>`, the table keyword and header) use the groups above.
 
 The plugin sets `conceallevel` to 2 in windows that show a Go buffer, if it is
 lower.

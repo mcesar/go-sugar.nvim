@@ -2,6 +2,7 @@ local lambda = require("go-sugar.lambda")
 local pipeline = require("go-sugar.pipeline")
 local tables = require("go-sugar.tables")
 local view = require("go-sugar.view")
+local hl = require("go-sugar.hl")
 
 local M = {}
 
@@ -10,7 +11,7 @@ local config = {
   arrow = "=>",
   hl = "Special",
   pipeline = { prefix = "_x", op = "|>", op_hl = "Special", text_hl = "Normal" },
-  tables = { keyword = "table", header_hl = "Special", text_hl = "Normal" },
+  tables = { keyword = "table", keyword_hl = "@keyword.go", header_hl = "Special", text_hl = "Normal" },
 }
 local enabled = true
 local attached = {} ---@type table<integer, integer> buf -> last rendered cursor row
@@ -47,6 +48,7 @@ function M.render(buf)
     return
   end
 
+  hl.reset()
   local skip_row = cursor_row(buf)
   lambda.render(buf, ns, tree:root(), config, skip_row)
   local views = pipeline.views(buf, tree:root(), config)

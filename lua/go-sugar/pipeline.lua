@@ -1,6 +1,7 @@
 -- Chains of `_x<N> := ...` temporaries, shown as a `|>` pipeline in virtual lines.
 local lambda = require("go-sugar.lambda")
 local view = require("go-sugar.view")
+local hl = require("go-sugar.hl")
 
 local M = {}
 
@@ -39,7 +40,7 @@ local function only_child(node)
   return #children == 1 and children[1] or nil
 end
 
---- `name := expr`, alone on its line. Returns the name and the expression node.
+--- `name := expr`, alone on its line. Returns the name, the expression node and the name node.
 local function simple_decl(stmt, buf)
   if stmt:type() ~= "short_var_declaration" then
     return nil
@@ -57,12 +58,12 @@ local function simple_decl(stmt, buf)
   if not (name and expr) or name:type() ~= "identifier" then
     return nil
   end
-  return text(name, buf), expr
+  return text(name, buf), expr, name
 end
 
 --- The call with the piped value taken out of its first argument, or nil if
 --- `temp` is not there. A value nested deeper in the first argument shows as `...`.
-local function step_text(call, temp, buf, config)
+local function step_chunks(call, temp, buf, config)
   if call:type() ~= "call_expression" then
     return nil
   end
@@ -78,18 +79,25 @@ local function step_text(call, temp, buf, config)
   local parts = {}
   if first:type() == "identifier" and text(first, buf) == temp then
     -- the piped value itself: drop it
-  elseif step_text(first, temp, buf, config) then
-    parts[1] = "..."
+  elseif step_chunks(first, temp, buf, config) then
+    parts[1] = hl.plain("...", config.pipeline.text_hl)
   else
     return nil
   end
+  local fallback = config.pipeline.text_hl
   for i = 2, #args do
-    parts[#parts + 1] = lambda.sugar_text(args[i], buf, config)
+    parts[#parts + 1] = lambda.sugar_chunks(args[i], buf, config, fallback)
   end
-  local _, csc = call:start()
+  local row, csc = call:start()
   local _, asc = args_node:start()
-  local callee = text(call, buf):sub(1, asc - csc)
-  return callee .. "(" .. table.concat(parts, ", ") .. ")"
+  local chunks = hl.concat(hl.range(buf, row, csc, asc, fallback), hl.plain("(", "@punctuation.bracket.go"))
+  for i, part in ipairs(parts) do
+    if i > 1 then
+      vim.list_extend(chunks, hl.concat(hl.plain(",", "@punctuation.delimiter.go"), hl.plain(" ", fallback)))
+    end
+    vim.list_extend(chunks, part)
+  end
+  return hl.concat(chunks, hl.plain(")", "@punctuation.bracket.go"))
 end
 
 local function count_ids(scope, buf, is_temp)
@@ -107,8 +115,8 @@ end
 ---@class go_sugar.Chain
 ---@field sr integer first row
 ---@field er integer last row
----@field steps string[] head expression, then each call
----@field result string
+---@field steps table[][] head expression, then each call, as chunks
+---@field result table[] chunks
 
 local function try_chain(stmts, i, ctx)
   local buf, config = ctx.buf, ctx.config
@@ -117,14 +125,15 @@ local function try_chain(stmts, i, ctx)
     -- a head that reads another temp belongs to a broken chain
     return nil
   end
-  local steps = { lambda.sugar_text(expr, buf, config) }
+  local steps = { lambda.sugar_chunks(expr, buf, config, config.pipeline.text_hl) }
   local j = i
   while stmts[j + 1] do
     local nxt = stmts[j + 1]
     if nxt:start() ~= stmts[j]:start() + 1 then
       return nil
     end
-    local next_name, next_expr = simple_decl(nxt, buf)
+    local next_name, next_expr, name_node = simple_decl(nxt, buf)
+    local result = next_name and hl.node(buf, name_node, config.pipeline.text_hl)
     if not next_name then
       return nil
     end
@@ -135,15 +144,15 @@ local function try_chain(stmts, i, ctx)
     local final = not ctx.is_temp(next_name)
     if final and next_expr:type() == "identifier" and text(next_expr, buf) == name then
       -- `evens := _x1` only names the result
-      return { last = j, sr = stmts[i]:start(), er = nxt:start(), steps = steps, result = next_name }
+      return { last = j, sr = stmts[i]:start(), er = nxt:start(), steps = steps, result = result }
     end
-    local step = step_text(next_expr, name, buf, config)
+    local step = step_chunks(next_expr, name, buf, config)
     if not step then
       return nil
     end
     steps[#steps + 1] = step
     if final then
-      return { last = j, sr = stmts[i]:start(), er = nxt:start(), steps = steps, result = next_name }
+      return { last = j, sr = stmts[i]:start(), er = nxt:start(), steps = steps, result = result }
     end
     name = next_name
   end
@@ -189,11 +198,11 @@ end
 local function virt_lines(chain, buf, config)
   local p = config.pipeline
   local indent = view.indent_of(buf, chain.sr)
-  local lines = { { { indent }, { chain.steps[1], p.text_hl } } }
+  local lines = { hl.concat({ { indent } }, chain.steps[1]) }
   for i = 2, #chain.steps do
-    lines[#lines + 1] = { { indent }, { p.op .. " ", p.op_hl }, { chain.steps[i], p.text_hl } }
+    lines[#lines + 1] = hl.concat({ { indent } }, hl.plain(p.op .. " ", p.op_hl), chain.steps[i])
   end
-  lines[#lines + 1] = { { indent }, { p.op .. " ", p.op_hl }, { chain.result, p.text_hl } }
+  lines[#lines + 1] = hl.concat({ { indent } }, hl.plain(p.op .. " ", p.op_hl), chain.result)
   return lines
 end
 
